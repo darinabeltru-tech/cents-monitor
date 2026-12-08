@@ -9,6 +9,7 @@
   python cents_monitor.py --repeat 5      — 5 проверок подряд с паузой 1 минута (для GitHub Actions)
   python cents_monitor.py --test FILE     — проверка на локальном HTML-файле (без отправки)
   python cents_monitor.py --test FILE --send — то же, но с отправкой поста в канал
+  python cents_monitor.py --test-seq F1 F2 F3 --send — серия тестовых страниц (проверка правок поста)
 
 Переменные окружения:
   TG_BOT_TOKEN   — токен бота от @BotFather (бот должен быть админом канала)
@@ -22,6 +23,8 @@ import sys
 import time
 import urllib.request
 import urllib.parse
+import urllib.error
+from datetime import datetime
 
 URL = "https://testcisia.it/calendario.php?tolc=cents&l=gb&lingua=inglese"
 CHANNEL = os.environ.get("TG_CHANNEL", "@cents_home")
@@ -95,44 +98,94 @@ def plural_mest(n: int) -> str:
     return "мест"
 
 
-def build_post(items) -> str:
-    total = sum(i["seats"] for i in items)
-    lines = [f"<b>🟢 CENT@HOME: {total} {plural_mest(total)} доступно!</b>", ""]
-    for i in items:
+def now_rome() -> str:
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Europe/Rome")).strftime("%H:%M")
+    except Exception:
+        return time.strftime("%H:%M")
+
+
+def build_post(post) -> str:
+    """Текст поста целиком — по текущему состоянию и истории изменений."""
+    sessions = list(post["sessions"].values())
+    total = sum(x["current"] for x in sessions)
+    if total > 0:
+        head = f"<b>🟢 CENT@HOME: {total} {plural_mest(total)} доступно!</b>"
+    else:
+        head = "<b>🔴 CENT@HOME: мест больше нет</b>"
+    lines = [head, ""]
+    for x in sessions:
         lines.append(
-            f"📍 <b>{html.escape(i['university'])}</b>"
-            + (f" ({html.escape(i['city'].title())})" if i["city"] else "")
+            f"📍 <b>{html.escape(x['university'])}</b>"
+            + (f" ({html.escape(x['city'].title())})" if x["city"] else "")
         )
-        lines.append(f"   • {i['seats']} {plural_mest(i['seats'])}")
-        lines.append(f"   • 📅 Дата экзамена: <b>{html.escape(i['date'])}</b>")
-        if i["deadline"]:
-            lines.append(f"   • ⏳ Запись до: {html.escape(i['deadline'])} (до 14:00 CET)")
+        if x["current"] > 0:
+            lines.append(f"   • Свободно сейчас: <b>{x['current']} {plural_mest(x['current'])}</b>")
+        else:
+            lines.append("   • Свободно сейчас: <b>мест нет</b> ❌")
+        lines.append(f"   • 📅 Дата экзамена: <b>{html.escape(x['date'])}</b>")
+        if x["deadline"]:
+            lines.append(f"   • ⏳ Запись до: {html.escape(x['deadline'])} (до 14:00 CET)")
+        if len(x["history"]) > 1:
+            lines.append("   • 🕐 Обновления (время Италии):")
+            hist = x["history"][-15:]  # не больше 15 последних строк
+            prev = None
+            for t, n in hist:
+                if n <= 0:
+                    what = "мест больше нет"
+                elif prev is None:
+                    what = f"появилось {n} {plural_mest(n)}"
+                elif n < prev:
+                    what = f"осталось {n} {plural_mest(n)}"
+                else:
+                    what = f"стало {n} {plural_mest(n)}"
+                lines.append(f"      {t} — {what}")
+                prev = n
         lines.append("")
-    lines.append("Бронировать через CISIA Student Area — места разбирают за минуты!")
-    lines.append("")
+    if total > 0:
+        lines.append("Бронировать через CISIA Student Area — места разбирают за минуты!")
+        lines.append("")
     lines.append(URL)
     return "\n".join(lines)
 
 
-def send_telegram(text: str):
+def tg(method: str, params: dict):
     if not TOKEN:
         raise SystemExit("Не задан TG_BOT_TOKEN")
-    data = urllib.parse.urlencode({
-        "chat_id": CHANNEL, "text": text, "parse_mode": "HTML",
-        "disable_web_page_preview": "true",
-    }).encode()
-    with urllib.request.urlopen(
-        f"https://api.telegram.org/bot{TOKEN}/sendMessage", data=data, timeout=30
-    ) as r:
-        return json.load(r)
+    data = urllib.parse.urlencode(params).encode()
+    try:
+        with urllib.request.urlopen(
+            f"https://api.telegram.org/bot{TOKEN}/{method}", data=data, timeout=30
+        ) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", "replace")
+        if "message is not modified" in body:
+            return {"ok": True}
+        raise RuntimeError(f"Telegram {method}: {body}")
+
+
+def send_post(text: str) -> int:
+    res = tg("sendMessage", {"chat_id": CHANNEL, "text": text, "parse_mode": "HTML",
+                             "disable_web_page_preview": "true"})
+    return res["result"]["message_id"]
+
+
+def edit_post(message_id: int, text: str):
+    tg("editMessageText", {"chat_id": CHANNEL, "message_id": message_id, "text": text,
+                           "parse_mode": "HTML", "disable_web_page_preview": "true"})
 
 
 def load_state():
     try:
         with open(STATE_FILE) as f:
-            return json.load(f)
+            st = json.load(f)
+        if isinstance(st, dict) and "posts" in st:
+            return st
     except Exception:
-        return {}
+        pass
+    return {"posts": []}  # пустое или старое состояние
 
 
 def save_state(state):
@@ -142,29 +195,70 @@ def save_state(state):
 
 def check_once(page: str, send: bool = True):
     items = available_home(parse_rows(page))
+    now_seats = {f"{i['university']}|{i['date']}": i for i in items}
     state = load_state()
-    # Пишем пост только о НОВЫХ местах (или если число мест выросло),
-    # чтобы не спамить канал каждые 5 минут одним и тем же.
-    new = [i for i in items
-           if i["seats"] > state.get(f"{i['university']}|{i['date']}", 0)]
-    new_state = {f"{i['university']}|{i['date']}": i["seats"] for i in items}
-    if new:
-        post = build_post(new)
-        print(post)
+    t = now_rome()
+    tracked = set()
+    changed_any = False
+
+    # 1) Обновляем уже опубликованные посты (редактирование, без нового поста)
+    for post in state["posts"]:
+        changed = False
+        for key, x in post["sessions"].items():
+            tracked.add(key)
+            n = now_seats[key]["seats"] if key in now_seats else 0
+            if n != x["current"]:
+                x["current"] = n
+                x["history"].append([t, n])
+                changed = True
+        if changed:
+            changed_any = True
+            text = build_post(post)
+            print(f"[правка поста {post['message_id']}]\n{text}\n")
+            if send:
+                edit_post(post["message_id"], text)
+    # Посты, где мест не осталось нигде, больше не отслеживаем
+    state["posts"] = [p for p in state["posts"]
+                      if any(x["current"] > 0 for x in p["sessions"].values())]
+    tracked = {k for p in state["posts"] for k in p["sessions"]}
+
+    # 2) Новые места, которых нет ни в одном активном посте -> новый пост
+    fresh = [i for k, i in now_seats.items() if k not in tracked]
+    if fresh:
+        post = {"message_id": 0, "sessions": {
+            f"{i['university']}|{i['date']}": {
+                "university": i["university"], "city": i["city"],
+                "date": i["date"], "deadline": i["deadline"],
+                "current": i["seats"], "history": [[t, i["seats"]]],
+            } for i in fresh}}
+        text = build_post(post)
+        print(f"[новый пост]\n{text}\n")
         if send:
-            send_telegram(post)
+            post["message_id"] = send_post(text)
             print("→ отправлено в", CHANNEL)
-    else:
-        print(time.strftime("%Y-%m-%d %H:%M"), "— новых мест CENT@HOME нет")
-    save_state(new_state)
+        state["posts"].append(post)
+    elif not changed_any:
+        print(time.strftime("%Y-%m-%d %H:%M"), "— изменений по CENT@HOME нет")
+    save_state(state)
 
 
 def main():
     args = sys.argv[1:]
+    send = "--send" in args
     if "--test" in args:
         path = args[args.index("--test") + 1]
         with open(path, encoding="utf-8") as f:
-            check_once(f.read(), send="--send" in args)
+            check_once(f.read(), send=send)
+        return
+    if "--test-seq" in args:
+        # несколько тестовых страниц по очереди с паузой — проверка правок поста
+        paths = [a for a in args[args.index("--test-seq") + 1:] if not a.startswith("--")]
+        pause = int(os.environ.get("TEST_PAUSE", "20"))
+        for k, path in enumerate(paths):
+            with open(path, encoding="utf-8") as f:
+                check_once(f.read(), send=send)
+            if k < len(paths) - 1:
+                time.sleep(pause)
         return
     if "--repeat" in args:
         n = int(args[args.index("--repeat") + 1])
