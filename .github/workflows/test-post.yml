@@ -8,10 +8,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - name: Тестовый пост
+      - name: Тестовый пост с обновлениями (8 -> 6 -> 0 мест)
         env:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHANNEL: "@cents_home"
+          TEST_PAUSE: "30"
         run: |
           echo '{}' > state.json
-          python cents_monitor.py --test test_calendar.html --send
+          python cents_monitor.py --test-seq test_1.html test_2.html test_3.html --send
