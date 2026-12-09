@@ -6,7 +6,10 @@
 Запуск:
   python cents_monitor.py                 — одна проверка (для cron / GitHub Actions)
   python cents_monitor.py --loop          — бесконечный цикл, проверка каждую минуту
-  python cents_monitor.py --repeat 5      — 5 проверок подряд с паузой 1 минута (для GitHub Actions)
+  python cents_monitor.py --repeat 5      — 5 проверок подряд с паузой 1 минута
+  python cents_monitor.py --duration 19800 --every 10
+                                          — проверки каждые 10 секунд в течение 5,5 часов
+                                            (основной режим для GitHub Actions)
   python cents_monitor.py --test FILE     — проверка на локальном HTML-файле (без отправки)
   python cents_monitor.py --test FILE --send — то же, но с отправкой поста в канал
   python cents_monitor.py --test-seq F1 F2 F3 --send — серия тестовых страниц (проверка правок поста)
@@ -14,11 +17,13 @@
 Переменные окружения:
   TG_BOT_TOKEN   — токен бота от @BotFather (бот должен быть админом канала)
   TG_CHANNEL     — канал, по умолчанию @cents_home
+  GIT_PUSH=1     — сохранять state.json в репозиторий сразу при каждом изменении
 """
 import html
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -83,6 +88,7 @@ def available_home(rows):
             out.append({
                 "university": col(r, "UNIVERSITY", "ATENEO"),
                 "city": col(r, "CITY", "CITT"),
+                "region": col(r, "REGION", "REGIONE"),
                 "deadline": col(r, "DEADLINE", "SCADENZA"),
                 "date": col(r, "DATE", "DATA"),
                 "seats": seats,
@@ -116,17 +122,16 @@ def build_post(post) -> str:
         head = "<b>🔴 CENT@HOME: мест больше нет</b>"
     lines = [head, ""]
     for x in sessions:
+        place = ", ".join(v.title() for v in (x.get("city", ""), x.get("region", "")) if v)
         lines.append(
             f"📍 <b>{html.escape(x['university'])}</b>"
-            + (f" ({html.escape(x['city'].title())})" if x["city"] else "")
+            + (f" ({html.escape(place)})" if place else "")
         )
         if x["current"] > 0:
             lines.append(f"   • Свободно сейчас: <b>{x['current']} {plural_mest(x['current'])}</b>")
         else:
             lines.append("   • Свободно сейчас: <b>мест нет</b> ❌")
         lines.append(f"   • 📅 Дата экзамена: <b>{html.escape(x['date'])}</b>")
-        if x["deadline"]:
-            lines.append(f"   • ⏳ Запись до: {html.escape(x['deadline'])} (до 14:00 CET)")
         if len(x["history"]) > 1:
             lines.append("   • 🕐 Обновления (время Италии):")
             hist = x["history"][-15:]  # не больше 15 последних строк
@@ -193,6 +198,20 @@ def save_state(state):
         json.dump(state, f, ensure_ascii=False, indent=1)
 
 
+def push_state():
+    """Сразу сохраняет state.json в репозиторий (чтобы следующий запуск не создал дубль поста)."""
+    if os.environ.get("GIT_PUSH") != "1":
+        return
+    d = os.path.dirname(STATE_FILE)
+    try:
+        subprocess.run(["git", "add", "state.json"], cwd=d, check=True)
+        if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=d).returncode != 0:
+            subprocess.run(["git", "commit", "-q", "-m", "update state"], cwd=d, check=True)
+            subprocess.run(["git", "push", "-q"], cwd=d, check=True)
+    except Exception as e:
+        print("Не удалось сохранить state.json в репозиторий:", e)
+
+
 def check_once(page: str, send: bool = True):
     items = available_home(parse_rows(page))
     now_seats = {f"{i['university']}|{i['date']}": i for i in items}
@@ -227,7 +246,7 @@ def check_once(page: str, send: bool = True):
     if fresh:
         post = {"message_id": 0, "sessions": {
             f"{i['university']}|{i['date']}": {
-                "university": i["university"], "city": i["city"],
+                "university": i["university"], "city": i["city"], "region": i["region"],
                 "date": i["date"], "deadline": i["deadline"],
                 "current": i["seats"], "history": [[t, i["seats"]]],
             } for i in fresh}}
@@ -238,8 +257,10 @@ def check_once(page: str, send: bool = True):
             print("→ отправлено в", CHANNEL)
         state["posts"].append(post)
     elif not changed_any:
-        print(time.strftime("%Y-%m-%d %H:%M"), "— изменений по CENT@HOME нет")
+        print(time.strftime("%Y-%m-%d %H:%M:%S"), "— изменений по CENT@HOME нет")
     save_state(state)
+    if fresh or changed_any:
+        push_state()
 
 
 def main():
@@ -259,6 +280,25 @@ def main():
                 check_once(f.read(), send=send)
             if k < len(paths) - 1:
                 time.sleep(pause)
+        return
+    if "--duration" in args:
+        duration = int(args[args.index("--duration") + 1])
+        every = int(args[args.index("--every") + 1]) if "--every" in args else 10
+        end = time.time() + duration
+        errors = 0
+        while time.time() < end:
+            start = time.time()
+            try:
+                check_once(fetch(URL))
+                errors = 0
+            except Exception as e:
+                errors += 1
+                # сайт ответил ошибкой/отказом — не долбим его, делаем паузу (2, 4, 8… до 10 минут)
+                pause = min(120 * 2 ** (errors - 1), 600)
+                print("Ошибка:", e, f"— пауза {pause} с")
+                time.sleep(pause)
+                continue
+            time.sleep(max(0, every - (time.time() - start)))
         return
     if "--repeat" in args:
         n = int(args[args.index("--repeat") + 1])
