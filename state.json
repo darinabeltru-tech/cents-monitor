@@ -1,22 +1,3 @@
 {
- "posts": [
-  {
-   "message_id": 30,
-   "sessions": {
-    "Sapienza Università di Roma|17/12/2026": {
-     "university": "Sapienza Università di Roma",
-     "city": "ROMA",
-     "date": "17/12/2026",
-     "deadline": "11/12/2026",
-     "current": 13,
-     "history": [
-      [
-       "13:18",
-       13
-      ]
-     ]
-    }
-   }
-  }
- ]
+ "posts": []
 }
