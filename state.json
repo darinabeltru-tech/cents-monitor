@@ -1,22 +1,3 @@
 {
- "posts": [
-  {
-   "message_id": 33,
-   "sessions": {
-    "Università degli studi di Padova|17/12/2026": {
-     "university": "Università degli studi di Padova",
-     "city": "PADOVA",
-     "date": "17/12/2026",
-     "deadline": "11/12/2026",
-     "current": 2,
-     "history": [
-      [
-       "14:48",
-       2
-      ]
-     ]
-    }
-   }
-  }
- ]
+ "posts": []
 }
