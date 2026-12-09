@@ -29,4 +29,4 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHANNEL: "@cents_home"
           GIT_PUSH: "1"
-        run: python cents_monitor.py --duration 19800 --every 15
+       run: python -u cents_monitor.py --duration 19800 --every 15
