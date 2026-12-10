@@ -1,3 +1,23 @@
 {
- "posts": []
+ "posts": [
+  {
+   "message_id": 35,
+   "sessions": {
+    "Politecnico di Milano|17/12/2026": {
+     "university": "Politecnico di Milano",
+     "city": "MILANO",
+     "region": "LOMBARDIA",
+     "date": "17/12/2026",
+     "deadline": "11/12/2026",
+     "current": 7,
+     "history": [
+      [
+       "12:09",
+       7
+      ]
+     ]
+    }
+   }
+  }
+ ]
 }
