@@ -82,6 +82,10 @@ def available_home(rows):
     for r in rows:
         if "CENT@HOME" not in col(r, "FORMAT").upper():
             continue
+        # запись закрыта / сессия недоступна — места формально есть, но бронировать нельзя
+        state = col(r, "STATE", "STATO").upper()
+        if "CLOSED" in state or "NOT LONGER" in state or "CHIUS" in state or "NON PIU" in state:
+            continue
         m = re.search(r"\d+", col(r, "SEATS", "POSTI"))
         seats = int(m.group()) if m else 0
         if seats > 0:
@@ -112,28 +116,32 @@ def now_rome() -> str:
         return time.strftime("%H:%M")
 
 
+def region_name(x) -> str:
+    """Регион вуза (как в CISIA), с заглавной буквы; если региона нет — город."""
+    name = x.get("region") or x.get("city") or x.get("university", "")
+    return name.title()
+
+
 def build_post(post) -> str:
-    """Текст поста целиком — по текущему состоянию и истории изменений."""
+    """Текст поста целиком — по текущему состоянию и истории изменений.
+    Первая строка — регион и число мест, чтобы по уведомлению было сразу видно, какой регион нажимать."""
     sessions = list(post["sessions"].values())
     total = sum(x["current"] for x in sessions)
-    if total > 0:
-        head = f"<b>🟢 CENT@HOME: {total} {plural_mest(total)} доступно!</b>"
-    else:
-        head = "<b>🔴 CENT@HOME: мест больше нет</b>"
-    lines = [head, ""]
+    lines = []
     for x in sessions:
-        place = ", ".join(v.title() for v in (x.get("city", ""), x.get("region", "")) if v)
-        lines.append(
-            f"📍 <b>{html.escape(x['university'])}</b>"
-            + (f" ({html.escape(place)})" if place else "")
-        )
+        reg = html.escape(region_name(x))
         if x["current"] > 0:
-            lines.append(f"   • Свободно сейчас: <b>{x['current']} {plural_mest(x['current'])}</b>")
+            lines.append(f"<b>🟢 {reg} - {x['current']} {plural_mest(x['current'])}</b>")
         else:
-            lines.append("   • Свободно сейчас: <b>мест нет</b> ❌")
-        lines.append(f"   • 📅 Дата экзамена: <b>{html.escape(x['date'])}</b>")
+            lines.append(f"<b>🔴 {reg} - мест больше нет</b>")
+        lines.append(html.escape(x["university"]))
+        if x["current"] > 0:
+            lines.append(f"   Свободно сейчас: <b>{x['current']} {plural_mest(x['current'])}</b>")
+        else:
+            lines.append("   Свободно сейчас: <b>мест нет</b> ❌")
+        lines.append(f"   📅 Дата экзамена: <b>{html.escape(x['date'])}</b>")
         if len(x["history"]) > 1:
-            lines.append("   • 🕐 Обновления (время Италии):")
+            lines.append("   🕐 Обновления (время Италии):")
             hist = x["history"][-15:]  # не больше 15 последних строк
             prev = None
             for t, n in hist:
@@ -147,9 +155,6 @@ def build_post(post) -> str:
                     what = f"стало {n} {plural_mest(n)}"
                 lines.append(f"      {t} — {what}")
                 prev = n
-        lines.append("")
-    if total > 0:
-        lines.append("Бронировать через CISIA Student Area — места разбирают за минуты!")
         lines.append("")
     lines.append(URL)
     return "\n".join(lines)
