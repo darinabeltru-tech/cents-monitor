@@ -9,11 +9,15 @@
      "region": "LAZIO",
      "date": "17/12/2026",
      "deadline": "11/12/2026",
-     "current": 2,
+     "current": 4,
      "history": [
       [
        "16:12",
        2
+      ],
+      [
+       "16:27",
+       4
       ]
      ]
     }
