@@ -26,6 +26,25 @@
      ]
     }
    }
+  },
+  {
+   "message_id": 39,
+   "sessions": {
+    "Università Ca' Foscari Venezia|17/12/2026": {
+     "university": "Università Ca' Foscari Venezia",
+     "city": "VENEZIA",
+     "region": "VENETO",
+     "date": "17/12/2026",
+     "deadline": "11/12/2026",
+     "current": 1,
+     "history": [
+      [
+       "17:12",
+       1
+      ]
+     ]
+    }
+   }
   }
  ]
 }
