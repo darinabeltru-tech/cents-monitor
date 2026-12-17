@@ -7,8 +7,8 @@
   python cents_monitor.py                 — одна проверка (для cron / GitHub Actions)
   python cents_monitor.py --loop          — бесконечный цикл, проверка каждую минуту
   python cents_monitor.py --repeat 5      — 5 проверок подряд с паузой 1 минута
-  python cents_monitor.py --duration 19800 --every 10
-                                          — проверки каждые 10 секунд в течение 5,5 часов
+  python cents_monitor.py --duration 19800 --every 2-5
+                                          — проверки со случайным интервалом 2–5 секунд в течение 5,5 часов
                                             (основной режим для GitHub Actions)
   python cents_monitor.py --test FILE     — проверка на локальном HTML-файле (без отправки)
   python cents_monitor.py --test FILE --send — то же, но с отправкой поста в канал
@@ -22,6 +22,7 @@
 import html
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -123,41 +124,36 @@ def region_name(x) -> str:
 
 
 def build_post(post) -> str:
-    """Текст поста целиком — по текущему состоянию и истории изменений.
-    Первая строка — регион и число мест, чтобы по уведомлению было сразу видно, какой регион нажимать."""
-    sessions = list(post["sessions"].values())
-    total = sum(x["current"] for x in sessions)
-    lines = []
-    for x in sessions:
+    """Короткий пост. Первая строка — регион и число мест (видно прямо в уведомлении)."""
+    blocks = []
+    for x in post["sessions"].values():
         reg = html.escape(region_name(x))
-        if x["current"] > 0:
-            lines.append(f"<b>🟢 {reg} - {x['current']} {plural_mest(x['current'])}</b>")
+        n = x["current"]
+        if n > 0:
+            head = f"🟢 <b>{reg} · {n} {plural_mest(n)}</b>"
         else:
-            lines.append(f"<b>🔴 {reg} - мест больше нет</b>")
-        lines.append(html.escape(x["university"]))
-        if x["current"] > 0:
-            lines.append(f"   Свободно сейчас: <b>{x['current']} {plural_mest(x['current'])}</b>")
-        else:
-            lines.append("   Свободно сейчас: <b>мест нет</b> ❌")
-        lines.append(f"   📅 Дата экзамена: <b>{html.escape(x['date'])}</b>")
-        if len(x["history"]) > 1:
-            lines.append("   🕐 Обновления (время Италии):")
-            hist = x["history"][-15:]  # не больше 15 последних строк
+            head = f"🔴 <b>{reg} · мест нет</b>"
+        lines = [head, html.escape(x["university"]), f"📅 экзамен: {html.escape(x['date'])}"]
+        if len(x["history"]) > 1 or n <= 0:
+            lines.append("🕐 Обновления (время Италии):")
             prev = None
-            for t, n in hist:
-                if n <= 0:
+            for t, c in x["history"][-15:]:  # не больше 15 последних строк
+                if c <= 0:
                     what = "мест больше нет"
                 elif prev is None:
-                    what = f"появилось {n} {plural_mest(n)}"
-                elif n < prev:
-                    what = f"осталось {n} {plural_mest(n)}"
+                    what = f"появилось {c} {plural_mest(c)}"
+                elif c < prev:
+                    what = f"осталось {c} {plural_mest(c)}"
                 else:
-                    what = f"стало {n} {plural_mest(n)}"
+                    what = f"стало {c} {plural_mest(c)}"
                 lines.append(f"      {t} — {what}")
-                prev = n
-        lines.append("")
-    lines.append(URL)
-    return "\n".join(lines)
+                prev = c
+        else:
+            t0, c0 = x["history"][0]
+            lines.append(f"🕐 появилось {c0} {plural_mest(c0)} в {t0}")
+        blocks.append("\n".join(lines))
+    link = f'👉 <a href="{html.escape(URL)}">Календарь CISIA</a>'
+    return "\n\n".join(blocks) + "\n" + link
 
 
 def tg(method: str, params: dict):
@@ -288,7 +284,10 @@ def main():
         return
     if "--duration" in args:
         duration = int(args[args.index("--duration") + 1])
-        every = int(args[args.index("--every") + 1]) if "--every" in args else 10
+        # --every 10 — ровный интервал; --every 2-5 — случайный интервал от 2 до 5 секунд
+        ev = args[args.index("--every") + 1] if "--every" in args else "10"
+        lo, _, hi = ev.partition("-")
+        lo = float(lo); hi = float(hi) if hi else lo
         end = time.time() + duration
         errors = 0
         while time.time() < end:
@@ -303,7 +302,7 @@ def main():
                 print("Ошибка:", e, f"— пауза {pause} с")
                 time.sleep(pause)
                 continue
-            time.sleep(max(0, every - (time.time() - start)))
+            time.sleep(max(0, random.uniform(lo, hi) - (time.time() - start)))
         return
     if "--repeat" in args:
         n = int(args[args.index("--repeat") + 1])
