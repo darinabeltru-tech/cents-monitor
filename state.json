@@ -1,3 +1,23 @@
 {
- "posts": []
+ "posts": [
+  {
+   "message_id": 43,
+   "sessions": {
+    "Università Ca' Foscari Venezia|12/01/2027": {
+     "university": "Università Ca' Foscari Venezia",
+     "city": "VENEZIA",
+     "region": "VENETO",
+     "date": "12/01/2027",
+     "deadline": "06/01/2027",
+     "current": 120,
+     "history": [
+      [
+       "10:29",
+       120
+      ]
+     ]
+    }
+   }
+  }
+ ]
 }
