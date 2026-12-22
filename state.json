@@ -1,3 +1,23 @@
 {
- "posts": []
+ "posts": [
+  {
+   "message_id": 45,
+   "sessions": {
+    "Università degli studi di Padova|12/01/2027": {
+     "university": "Università degli studi di Padova",
+     "city": "PADOVA",
+     "region": "VENETO",
+     "date": "12/01/2027",
+     "deadline": "06/01/2027",
+     "current": 1,
+     "history": [
+      [
+       "15:20",
+       1
+      ]
+     ]
+    }
+   }
+  }
+ ]
 }
